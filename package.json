@@ -1,0 +1,29 @@
+{
+  "name": "qipai-games",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "网页棋牌游戏平台 — 首发斗地主，单机AI + 真人联机",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "server": "node server/index.js",
+    "serve": "vite build && node server/index.js",
+    "start": "concurrently -n web,srv -c cyan,magenta \"npm:dev\" \"npm:server\""
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.10.0",
+    "ioredis": "^5.11.1",
+    "pinia": "^2.1.7",
+    "vue": "^3.4.21",
+    "vue-router": "^4.3.0",
+    "ws": "^8.16.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.0.4",
+    "concurrently": "^8.2.2",
+    "puppeteer-core": "^25.1.0",
+    "vite": "^5.2.0"
+  }
+}
