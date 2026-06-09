@@ -85,11 +85,17 @@ qipai-games/
 
 ## 如何新增一款游戏
 
-1. 在 `src/games/<id>/` 写规则与组件；
-2. 写 `index.js` 调用 `registerGame({ id, name, icon, singleView, onlineView, ... })`；
-3. 在 `src/games/index.js` 加一行 `import './<id>/index.js'`。
+「注册制 + 适配器」架构，新增游戏**无需改动核心**（大厅/路由/房间/联机/AI线程池/协调层），只需三处同名目录 `<id>` 各注册一行：
 
-大厅会自动出现该游戏卡片，路由 `/game/<id>/single`、`/game/<id>/online` 自动可用。
+| 部分 | 位置 | 注册 |
+|---|---|---|
+| ① 共享引擎 | `shared/<id>/` | —（被适配器调用） |
+| ② 前端模块 | `src/games/<id>/` | `registerGame({...})` + 在 `src/games/index.js` import |
+| ③ 服务端适配器 | `server/games/<id>.js` | `registerServerGame({...})` + 在 `server/games/index.js` import |
+
+大厅自动出现卡片，路由 `/game/<id>/single|online` 自动可用；房间/联机/AI/记分/Redis协调全部自动适配。
+
+**完整步骤与适配器接口见 [docs/ADDING_A_GAME.md](docs/ADDING_A_GAME.md)。**
 
 ## 测试
 

@@ -1,7 +1,7 @@
-// 房间 —— 持有权威对局状态，驱动 AI，向人类玩家广播各自视图
-import { createGame, applyBid, applyDouble, applyPlay, applyPass, viewFor, Phase } from '../shared/doudizhu/game.js';
-import { decideBid, decideDouble, buildAIContext } from '../shared/doudizhu/ai.js';
-import { decidePlayAsync } from './aiService.js';
+// 房间 —— 持有权威对局状态，驱动 AI，向人类玩家广播各自视图。
+// 与具体游戏解耦：通过 gameId 取「游戏适配器」，所有引擎/AI 逻辑经适配器调用。
+import { getServerGame } from './games/registry.js';
+import { decideAsync } from './aiService.js';
 import { randomBytes } from 'node:crypto';
 
 // 密码学安全随机数 [0,1)，用于服务端洗牌，避免 Math.random 可预测带来的理论作弊风险
@@ -15,10 +15,14 @@ const AI_DELAY = Number(process.env.AI_DELAY ?? 1000);
 let roomSeq = 1;
 
 export class Room {
-  constructor(name) {
+  constructor(name, gameId = 'doudizhu') {
+    this.gameId = gameId;
+    this.A = getServerGame(gameId);
+    if (!this.A) throw new Error('未知游戏: ' + gameId);
+    this.Phase = this.A.Phase;
     this.id = 'R' + (roomSeq++).toString().padStart(4, '0');
     this.name = name || `房间 ${this.id}`;
-    this.seats = [null, null, null]; // 每个座位: { kind:'human'|'ai', clientId?, name }
+    this.seats = new Array(this.A.numPlayers).fill(null); // 座位归属 playerId，clientId 仅当前连接
     this.game = null;
     this.status = 'waiting'; // waiting | playing | finished
     this.timer = null;
@@ -26,7 +30,7 @@ export class Room {
     this.onBroadcast = null; // 由 server 注入
   }
 
-  // ===== 座位管理（座位归属于 playerId，clientId 仅为当前连接）=====
+  // ===== 座位管理 =====
   humanCount() {
     return this.seats.filter((s) => s && s.kind === 'human').length;
   }
@@ -42,17 +46,14 @@ export class Room {
   seatOfPlayer(playerId) {
     return this.seats.findIndex((s) => s && s.kind === 'human' && s.playerId === playerId);
   }
-  // 该座位是否由 AI 代打（真 AI 或掉线托管）
   isAuto(seat) {
     const s = this.seats[seat];
     return !!s && (s.kind === 'ai' || s.disconnected);
   }
 
-  // 加入或恢复座位（按 playerId）。返回座位号，满/进行中无法新加入返回 -1。
   addHuman(client) {
     const existing = client.playerId ? this.seatOfPlayer(client.playerId) : -1;
     if (existing >= 0) {
-      // 重连恢复：重新绑定当前连接（可能换到了别的节点），解除托管
       const s = this.seats[existing];
       s.clientId = client.id;
       s.name = client.name;
@@ -61,7 +62,7 @@ export class Room {
       this.maybeDriveAI();
       return existing;
     }
-    if (this.status !== 'waiting') return -1; // 进行中的牌局不接受新玩家
+    if (this.status !== 'waiting') return -1;
     const seat = this.seats.findIndex((s) => s === null);
     if (seat < 0) return -1;
     this.seats[seat] = {
@@ -69,13 +70,12 @@ export class Room {
       playerId: client.playerId,
       clientId: client.id,
       name: client.name,
-      homeNode: client.homeNode, // 该玩家连接所在的节点（网关投递用）
+      homeNode: client.homeNode,
       disconnected: false,
     };
     return seat;
   }
 
-  // 连接断开：进行中则保留座位并由 AI 托管，等待重连；否则释放座位
   markDisconnected(clientId) {
     const seat = this.seatOfClient(clientId);
     if (seat < 0) return;
@@ -89,7 +89,6 @@ export class Room {
     }
   }
 
-  // 主动离开：进行中则把座位交给 AI（永久），否则释放
   humanLeave(clientId) {
     const seat = this.seatOfClient(clientId);
     if (seat < 0) return;
@@ -104,11 +103,10 @@ export class Room {
   // ===== 开始游戏 =====
   start() {
     if (this.status === 'playing') return { ok: false, reason: '游戏已开始' };
-    if (this.humanCount() < 1) return { ok: false, reason: '至少需要 1 名玩家' };
-    // 空位补 AI
+    if (this.humanCount() < (this.A.minHumans || 1)) return { ok: false, reason: `至少需要 ${this.A.minHumans || 1} 名玩家` };
     let ai = 0;
     this.seats = this.seats.map((s) => s || { kind: 'ai', name: AI_NAMES[ai++ % AI_NAMES.length] });
-    this.game = createGame(this.seats.map((s) => ({ name: s.name, isAI: s.kind === 'ai' })), cryptoRng);
+    this.game = this.A.createGame(this.seats.map((s) => ({ name: s.name, isAI: s.kind === 'ai' })), cryptoRng);
     this.status = 'playing';
     this.broadcastRoom();
     this.broadcastState();
@@ -116,61 +114,21 @@ export class Room {
     return { ok: true };
   }
 
-  // ===== 玩家动作 =====
-  handleBid(clientId, value) {
+  // ===== 玩家动作（统一入口）=====
+  handleAction(clientId, action, payload) {
     const seat = this.seatOfClient(clientId);
     if (seat < 0) return this.err(clientId, '你不在座位上');
-    const r = applyBid(this.game, seat, value);
+    const r = this.A.applyAction(this.game, seat, action, payload);
     if (!r.ok) return this.err(clientId, r.reason);
     this.game = r.state;
     this.afterMove();
-  }
-
-  handleDouble(clientId, choice) {
-    const seat = this.seatOfClient(clientId);
-    if (seat < 0) return this.err(clientId, '你不在座位上');
-    const r = applyDouble(this.game, seat, choice);
-    if (!r.ok) return this.err(clientId, r.reason);
-    this.game = r.state;
-    this.afterMove();
-  }
-
-  handlePlay(clientId, cardIds) {
-    const seat = this.seatOfClient(clientId);
-    if (seat < 0) return this.err(clientId, '你不在座位上');
-    const cards = this.resolveCards(seat, cardIds);
-    if (!cards) return this.err(clientId, '手牌不匹配');
-    const r = applyPlay(this.game, seat, cards);
-    if (!r.ok) return this.err(clientId, r.reason);
-    this.game = r.state;
-    this.afterMove();
-  }
-
-  handlePass(clientId) {
-    const seat = this.seatOfClient(clientId);
-    if (seat < 0) return this.err(clientId, '你不在座位上');
-    const r = applyPass(this.game, seat);
-    if (!r.ok) return this.err(clientId, r.reason);
-    this.game = r.state;
-    this.afterMove();
-  }
-
-  resolveCards(seat, cardIds) {
-    const hand = this.game.players[seat].hand;
-    const map = new Map(hand.map((c) => [c.id, c]));
-    const cards = [];
-    for (const id of cardIds) {
-      if (!map.has(id)) return null;
-      cards.push(map.get(id));
-    }
-    return cards;
   }
 
   afterMove() {
     this.broadcastState();
-    if (this.game.phase === Phase.FINISHED) {
+    if (this.game.phase === this.Phase.FINISHED) {
       this.status = 'finished';
-      this.onSettle && this.onSettle(this); // 累计积分（按 playerId）
+      this.onSettle && this.onSettle(this);
       this.broadcastRoom();
       return;
     }
@@ -181,7 +139,7 @@ export class Room {
   maybeDriveAI() {
     clearTimeout(this.timer);
     const g = this.game;
-    if (!g || g.phase === Phase.FINISHED) return;
+    if (!g || g.phase === this.Phase.FINISHED) return;
     const seat = g.currentSeat;
     if (this.isAuto(seat)) {
       this.timer = setTimeout(() => this.stepAI(seat).catch((e) => console.error('[Room] stepAI:', e.message)), AI_DELAY);
@@ -191,45 +149,33 @@ export class Room {
   async stepAI(seat) {
     const g = this.game;
     if (!g || g.currentSeat !== seat) return;
-    // 叫分/加倍是轻量计算，主线程直接做
-    if (g.phase === Phase.BIDDING) {
-      const r = applyBid(g, seat, decideBid(g.players[seat].hand, g.bidding.currentBid));
+    // 轻量决策（主线程）
+    const quick = this.A.ai.quick(g, seat);
+    if (quick) {
+      const r = this.A.applyAction(g, seat, quick.action, quick.payload);
       if (r.ok) this.game = r.state;
       this.afterMove();
       return;
     }
-    if (g.phase === Phase.DOUBLING) {
-      const r = applyDouble(g, seat, decideDouble(g.players[seat].hand, seat === g.landlordSeat));
-      if (r.ok) this.game = r.state;
-      this.afterMove();
-      return;
+    // 重计算（worker 线程，不阻塞主线程）
+    const ctx = this.A.ai.context(g, seat);
+    const dec = await decideAsync(this.gameId, ctx);
+    if (this.destroyed || !this.game || this.game.phase === this.Phase.FINISHED || this.game.currentSeat !== seat) return;
+    const g2 = this.game;
+    let r = dec && dec.action ? this.A.applyAction(g2, seat, dec.action, dec.payload) : null;
+    if (!r || !r.ok) {
+      const fb = this.A.ai.fallback(g2, seat);
+      r = this.A.applyAction(g2, seat, fb.action, fb.payload);
     }
-    if (g.phase === Phase.PLAYING) {
-      // 出牌（重计算）丢到工作线程，不阻塞主线程
-      const ctx = buildAIContext(g, seat);
-      const dec = await decidePlayAsync(ctx);
-      // 异步返回后状态可能已变（房间销毁/局已切换），需校验
-      if (this.destroyed || !this.game || this.game.phase !== Phase.PLAYING || this.game.currentSeat !== seat) return;
-      const g2 = this.game;
-      let r;
-      if (dec && dec.action === 'play' && dec.cards) r = applyPlay(g2, seat, dec.cards);
-      else if (dec && dec.action === 'pass') r = applyPass(g2, seat);
-      if (!r || !r.ok) {
-        // 兜底：worker 异常或非法步
-        if (ctx.toBeat === null) {
-          const c = [...g2.players[seat].hand].sort((a, b) => a.value - b.value)[0];
-          r = applyPlay(g2, seat, [c]);
-        } else r = applyPass(g2, seat);
-      }
-      if (r && r.ok) this.game = r.state;
-      this.afterMove();
-    }
+    if (r && r.ok) this.game = r.state;
+    this.afterMove();
   }
 
   // ===== 广播 =====
   roomSummary() {
     return {
       id: this.id,
+      gameId: this.gameId,
       name: this.name,
       status: this.status,
       seats: this.seats.map((s) => (s ? { kind: s.kind, name: s.name, disconnected: !!s.disconnected } : null)),
@@ -245,7 +191,7 @@ export class Room {
     if (!this.game) return;
     this.seats.forEach((s, seat) => {
       if (s && s.kind === 'human' && s.clientId && !s.disconnected) {
-        this.sendTo && this.sendTo(s.clientId, { t: 'state', view: viewFor(this.game, seat) }, s.homeNode);
+        this.sendTo && this.sendTo(s.clientId, { t: 'state', view: this.A.viewFor(this.game, seat) }, s.homeNode);
       }
     });
   }

@@ -7,6 +7,8 @@ import { readFile } from 'node:fs/promises';
 import { join, extname, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Room } from './Room.js';
+import './games/index.js'; // 注册所有游戏适配器
+import { hasServerGame } from './games/registry.js';
 import { upsertProfile, getProfile, applyResult } from './profiles.js';
 import * as coord from './coordinator.js';
 
@@ -134,7 +136,12 @@ async function handle(client, msg) {
         send(client.ws, { t: 'error', msg: '你已在一个牌局中，请先退出' });
         break;
       }
-      const room = new Room(msg.name);
+      const gameId = msg.gameId || 'doudizhu';
+      if (!hasServerGame(gameId)) {
+        send(client.ws, { t: 'error', msg: '暂不支持的游戏: ' + gameId });
+        break;
+      }
+      const room = new Room(msg.name, gameId);
       wireRoom(room);
       rooms.set(room.id, room);
       await coord.registerRoom(room.id, room.roomSummary());
@@ -151,6 +158,7 @@ async function handle(client, msg) {
     case 'start':
       routeAction(client, 'start');
       break;
+    // 斗地主动作（兼容旧消息）
     case 'bid':
       routeAction(client, 'bid', msg.value);
       break;
@@ -162,6 +170,10 @@ async function handle(client, msg) {
       break;
     case 'pass':
       routeAction(client, 'pass');
+      break;
+    // 通用动作入口：新游戏可用 {t:'action', action, payload} 而无需改核心
+    case 'action':
+      routeAction(client, msg.action, msg.payload);
       break;
   }
 }
@@ -368,31 +380,22 @@ function routeAction(client, action, payload) {
   }
 }
 
-function applyLocalAction(room, clientId, action, payload, localClient) {
+function applyLocalAction(room, clientId, action, payload) {
   switch (action) {
     case 'start': {
       const r = room.start();
       if (!r.ok) room.err(clientId, r.reason);
       break;
     }
-    case 'bid':
-      room.handleBid(clientId, payload);
-      break;
-    case 'double':
-      room.handleDouble(clientId, payload);
-      break;
-    case 'play':
-      room.handlePlay(clientId, payload);
-      break;
-    case 'pass':
-      room.handlePass(clientId);
-      break;
     case 'leave':
       room.humanLeave(clientId);
       room.broadcastRoom();
       if (room.isEmpty()) destroyRoom(room);
       broadcastRooms();
       break;
+    default:
+      // 游戏动作（bid/double/play/pass 及未来其它）统一经适配器处理
+      room.handleAction(clientId, action, payload);
   }
 }
 

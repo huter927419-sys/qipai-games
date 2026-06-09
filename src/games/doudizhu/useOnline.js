@@ -13,7 +13,7 @@ function getPlayerId() {
   return id;
 }
 
-export function useOnline() {
+export function useOnline(gameId = 'doudizhu') {
   const playerId = getPlayerId();
   const state = reactive({
     connected: false,
@@ -69,7 +69,8 @@ export function useOnline() {
         if (!state.name) state.name = msg.name;
         break;
       case 'rooms':
-        state.rooms = msg.rooms;
+        // 只显示本游戏的房间（大厅是全局的，可能含其它棋牌）
+        state.rooms = (msg.rooms || []).filter((r) => !r.gameId || r.gameId === gameId);
         break;
       case 'joined':
         state.roomId = msg.roomId;
@@ -164,7 +165,7 @@ export function useOnline() {
   }
 
   function createRoom(name) {
-    send({ t: 'createRoom', name });
+    send({ t: 'createRoom', name, gameId });
   }
   function joinRoom(roomId) {
     send({ t: 'joinRoom', roomId });

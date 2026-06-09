@@ -225,7 +225,7 @@ import { enumerateBeats, enumerateLeads } from '@shared/doudizhu/moves.js';
 import { isMuted, toggleMute, unlockAudio } from '@/core/sound.js';
 
 const router = useRouter();
-const o = useOnline();
+const o = useOnline('doudizhu');
 const { state, connect, dispose, setName, createRoom, joinRoom, leaveRoom, startGame, bid, double, play, pass, refreshRooms } = o;
 
 const DOUBLE_TEXT = { none: '不加倍', double: '加倍', reveal: '明牌' };

@@ -64,7 +64,8 @@ for (const m of states) {
   v.players.forEach((p) => {
     if (p.seat === mySeat) return; // 自己的牌应可见
     if (p.hand != null) {
-      const reveal = v.landlordReveal && p.seat === v.landlordSeat;
+      // 合法可见：①地主明牌；②对局结束后亮出剩余手牌（已结束，无法用于作弊）
+      const reveal = (v.landlordReveal && p.seat === v.landlordSeat) || v.phase === 'finished';
       if (reveal) allowedReveal++;
       else leaks.push({ phase: v.phase, seat: p.seat, cards: p.hand.map((c) => c.id) });
     }
