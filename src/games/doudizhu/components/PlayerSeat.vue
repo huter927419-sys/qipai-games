@@ -2,14 +2,14 @@
   <div class="seat" :class="[side, { active, landlord: isLandlord }]">
     <div class="avatar-wrap">
       <div class="avatar">{{ isLandlord ? '👑' : avatarEmoji }}</div>
-      <div v-if="isLandlord" class="role-badge landlord-badge">地主</div>
-      <div v-else class="role-badge">农民</div>
+      <div v-if="!hideRole && isLandlord" class="role-badge landlord-badge">地主</div>
+      <div v-else-if="!hideRole" class="role-badge">农民</div>
       <div v-if="active" class="turn-ring"></div>
     </div>
     <div class="info">
       <div class="name">{{ player.name }}</div>
       <div class="count">
-        <span class="card-ico">🂠</span>{{ player.handCount }}
+        <span class="card-ico">🂠</span>{{ count }}
         <span v-if="thinking" class="thinking">思考中…</span>
         <span v-else-if="bidText" class="bid-text">{{ bidText }}</span>
       </div>
@@ -28,7 +28,7 @@
     <!-- 普通：对手手牌背面叠放 -->
     <div v-else class="back-fan">
       <div
-        v-for="n in Math.min(player.handCount, 14)"
+        v-for="n in Math.min(count, 14)"
         :key="n"
         class="back-card"
         :style="{ marginLeft: n === 1 ? 0 : '-30px' }"
@@ -50,10 +50,13 @@ const props = defineProps({
   isLandlord: { type: Boolean, default: false },
   thinking: { type: Boolean, default: false },
   bidText: { type: String, default: '' },
+  hideRole: { type: Boolean, default: false },
   revealCards: { type: Array, default: null }, // 明牌时展示的正面手牌
 });
 
 const avatarEmoji = computed(() => (props.side === 'left' ? '🤖' : '🐼'));
+// 兼容：联机视图给 handCount，单机原始状态给 hand 数组
+const count = computed(() => props.player.handCount ?? props.player.hand?.length ?? 0);
 </script>
 
 <style scoped>
