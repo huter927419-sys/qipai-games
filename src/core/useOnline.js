@@ -197,6 +197,10 @@ export function createOnlineClient(gameId, prefix) {
   function pass() {
     send({ t: 'pass' });
   }
+  // 通用动作入口：新游戏（如炸金花）用 action('bet', {amount}) 等，无需扩协议
+  function action(type, payload) {
+    send({ t: 'action', action: type, payload });
+  }
   function refreshRooms() {
     send({ t: 'listRooms' });
   }
@@ -228,6 +232,7 @@ export function createOnlineClient(gameId, prefix) {
     double,
     play,
     pass,
+    action,
     refreshRooms,
     flash,
   };
