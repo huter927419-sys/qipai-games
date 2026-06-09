@@ -1,6 +1,6 @@
 // 跑得快 服务端适配器
 import { createGame, applyPlay, applyPass, viewFor, Phase } from '../../shared/paodekuai/game.js';
-import { decidePlay } from '../../shared/paodekuai/ai.js';
+import { decidePlay, buildAIContext } from '../../shared/paodekuai/ai.js';
 import { registerServerGame } from './registry.js';
 
 function resolveCards(state, seat, cardIds) {
@@ -11,15 +11,6 @@ function resolveCards(state, seat, cardIds) {
     cards.push(map.get(id));
   }
   return cards;
-}
-
-function aiCtx(state, seat) {
-  return {
-    hand: state.players[seat].hand,
-    toBeat: state.lastPlay && state.controlSeat !== seat ? state.lastPlay.combo : null,
-    handsCount: state.players.map((p) => p.hand.length),
-    mySeat: seat,
-  };
 }
 
 const adapter = {
@@ -47,15 +38,15 @@ const adapter = {
   },
 
   ai: {
-    // 跑得快 AI 为启发式，轻量，主线程直接算（无需 worker）
-    quick(state, seat) {
-      const dec = decidePlay(aiCtx(state, seat));
-      if (dec.action === 'play') return { action: 'play', payload: dec.cards.map((c) => c.id) };
-      return { action: 'pass' };
+    // 跑得快仅有 PLAYING 阶段，全程为重计算 —— quick 返回 null，交由 worker 跑蒙特卡洛/残局
+    quick() {
+      return null;
     },
+    // 构造发往 worker 的上下文（仅公开信息：自己手牌 + 已出牌，保证公平）
     context(state, seat) {
-      return aiCtx(state, seat);
+      return buildAIContext(state, seat);
     },
+    // worker 内执行的重计算（蒙特卡洛/残局）；payload 统一为 cardIds
     heavy(ctx) {
       const dec = decidePlay(ctx);
       if (dec.action === 'play') return { action: 'play', payload: dec.cards.map((c) => c.id) };

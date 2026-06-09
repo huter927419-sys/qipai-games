@@ -93,7 +93,7 @@ import PlayedArea from '@/games/doudizhu/components/PlayedArea.vue';
 import CardGroup from '@/games/doudizhu/components/CardGroup.vue';
 import Confetti from '@/games/doudizhu/components/Confetti.vue';
 import RoomTable from '@/games/doudizhu/components/RoomTable.vue';
-import { useOnline } from '@/games/doudizhu/useOnline.js';
+import { useOnline } from '../useOnline.js';
 import { parseCombo, canBeat, comboTypeName } from '@shared/doudizhu/rules.js';
 import { enumerateBeats, enumerateLeads } from '@shared/doudizhu/moves.js';
 import { isMuted, toggleMute, unlockAudio } from '@/core/sound.js';

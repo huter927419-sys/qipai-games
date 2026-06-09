@@ -28,6 +28,13 @@
       <transition name="fade">
         <div v-if="centerHint" class="center-hint">{{ centerHint }}</div>
       </transition>
+
+      <!-- 炸弹/王炸特效 -->
+      <transition name="boom">
+        <div v-if="state.flash" class="boom" :class="state.flash">
+          <span class="boom-text">{{ state.flash === 'rocket' ? '王 炸！' : '炸 弹！' }}</span>
+        </div>
+      </transition>
     </div>
 
     <div class="my-area" v-if="game">
@@ -157,4 +164,12 @@ function goHome() { router.push('/'); }
 .result-detail span { color: var(--text-dim); }
 .result-detail .big { background: rgba(244,201,93,.1); font-size: 18px; }
 .result-actions { display: flex; gap: 12px; justify-content: center; }
+.boom { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; pointer-events: none; }
+.boom.bomb { background: radial-gradient(circle at 50% 50%, rgba(255,120,40,.35), transparent 60%); }
+.boom.rocket { background: radial-gradient(circle at 50% 50%, rgba(255,80,80,.4), rgba(99,102,241,.2) 40%, transparent 65%); }
+.boom-text { font-size: 56px; font-weight: 900; letter-spacing: .1em; color: #fff; text-shadow: 0 0 18px rgba(255,140,60,.9), 0 4px 12px rgba(0,0,0,.6); animation: boomPop .7s ease-out; }
+.boom.rocket .boom-text { text-shadow: 0 0 18px rgba(255,90,90,.9), 0 0 30px rgba(99,102,241,.8); }
+@keyframes boomPop { 0% { transform: scale(.3) rotate(-8deg); opacity: 0; } 40% { transform: scale(1.25) rotate(3deg); opacity: 1; } 100% { transform: scale(1) rotate(0); opacity: 0; } }
+.boom-enter-active, .boom-leave-active { transition: opacity .2s ease; }
+.boom-enter-from, .boom-leave-to { opacity: 0; }
 </style>
